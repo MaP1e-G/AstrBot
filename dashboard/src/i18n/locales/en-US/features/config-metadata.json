@@ -1273,6 +1273,14 @@
           "description": "Group Chat Image Caption Prompt",
           "hint": "Only affects image captions in group chat history. This field follows the default image caption prompt until edited. Clear it to use the default again."
         },
+        "wait_for_image_caption": {
+          "description": "Wait for earlier image descriptions",
+          "hint": "Before replying in a group, wait for captions already in progress before the triggering message. Later images do not extend the wait."
+        },
+        "image_caption_wait_timeout": {
+          "description": "Maximum wait (seconds)",
+          "hint": "All earlier images share a wait of 0–60 seconds. Set to 0 to use available content immediately. After a timeout, text is included first. Later replies can use late descriptions without waiting for those images again."
+        },
         "group_message_history_enable": {
           "description": "Persist Group Chat Messages",
           "hint": "Persist all group messages and allow the model to query them using tools."

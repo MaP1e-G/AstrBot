@@ -49,6 +49,8 @@ class Main(star.Star):
 
     async def terminate(self) -> None:
         manager = self.context.conversation_manager
+        if self.group_chat_context:
+            self.group_chat_context.clear_all()
         if (
             self.group_chat_context
             and manager.on_current_conversation_deleted
@@ -286,7 +288,7 @@ class Main(star.Star):
                 if not event.get_extra("handlers_parsed_params", {}):
                     try:
                         await self.group_chat_context.handle_message(event)
-                    except BaseException as e:
+                    except Exception as e:
                         logger.error(e)
 
             if need_active:
@@ -399,7 +401,7 @@ class Main(star.Star):
         if self.group_chat_context and self.group_context_enabled(event):
             try:
                 await self.group_chat_context.on_req_llm(event, req)
-            except BaseException as e:
+            except Exception as e:
                 logger.error(f"group chat context: {e}")
 
     @filter.after_message_sent()

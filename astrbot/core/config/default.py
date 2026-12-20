@@ -231,6 +231,8 @@ DEFAULT_CONFIG = {
         "image_caption": False,
         "image_caption_provider_id": "",
         "image_caption_prompt": "",
+        "wait_for_image_caption": False,
+        "image_caption_wait_timeout": 5,
         "group_message_history_enable": False,
         "group_message_history_max_cnt": 700,
         "active_reply": {
@@ -3343,6 +3345,12 @@ CONFIG_METADATA_2 = {
                     "image_caption_provider_id": {
                         "type": "string",
                     },
+                    "wait_for_image_caption": {
+                        "type": "bool",
+                    },
+                    "image_caption_wait_timeout": {
+                        "type": "int",
+                    },
                     "image_caption_prompt": {
                         "type": "string",
                     },
@@ -4961,6 +4969,26 @@ CONFIG_METADATA_3 = {
                         "condition": {
                             "provider_ltm_settings.group_icl_enable": True,
                             "provider_ltm_settings.image_caption": True,
+                        },
+                    },
+                    "provider_ltm_settings.wait_for_image_caption": {
+                        "description": "等待历史图片描述",
+                        "type": "bool",
+                        "hint": "群聊回复前，等待本次提问之前已开始的图片描述。不会等待后来发来的图片。",
+                        "condition": {
+                            "provider_ltm_settings.group_icl_enable": True,
+                            "provider_ltm_settings.image_caption": True,
+                        },
+                    },
+                    "provider_ltm_settings.image_caption_wait_timeout": {
+                        "description": "最长等待时间（秒）",
+                        "type": "int",
+                        "hint": "所有历史图片共用 0～60 秒的等待时间。设为 0 时立即使用已有内容。超时后先使用文字，后续回复不再等这些图片，仍可补入晚到的描述。",
+                        "slider": {"min": 0, "max": 60, "step": 1},
+                        "condition": {
+                            "provider_ltm_settings.group_icl_enable": True,
+                            "provider_ltm_settings.image_caption": True,
+                            "provider_ltm_settings.wait_for_image_caption": True,
                         },
                     },
                     "provider_ltm_settings.group_message_history_enable": {

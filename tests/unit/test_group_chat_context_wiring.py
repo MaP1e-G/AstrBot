@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from astrbot.api.message_components import Image, Json, Plain
-from astrbot.api.provider import LLMResponse, Provider
+from astrbot.api.provider import LLMResponse, Provider, ProviderRequest
 from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
 from astrbot.builtin_stars.astrbot.main import Main
 from astrbot.core.config.default import DEFAULT_CONFIG
@@ -57,6 +57,7 @@ def make_event(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("wait_for_caption", [False, True])
 @pytest.mark.parametrize(
     ("group_prompt", "expected_caption"),
     [
@@ -66,7 +67,7 @@ def make_event(
     ],
 )
 async def test_group_image_caption_prompt(
-    group_prompt: str | bool, expected_caption: str
+    group_prompt: str | bool, expected_caption: str, wait_for_caption: bool
 ) -> None:
     settings = {
         **DEFAULT_CONFIG["provider_ltm_settings"],
@@ -74,7 +75,9 @@ async def test_group_image_caption_prompt(
         "image_caption": True,
         "image_caption_provider_id": "vision",
         "image_caption_prompt": group_prompt,
+        "wait_for_image_caption": wait_for_caption,
     }
+
     async def caption_image(prompt: str, **kwargs: object) -> LLMResponse:
         captions = {
             "detailed": "A blue star on a white background",
@@ -99,8 +102,16 @@ async def test_group_image_caption_prompt(
 
     await group_chat.handle_message(event)
 
-    (record,) = group_chat.raw_records[event.unified_msg_origin]
-    assert f"[Image: {expected_caption}]" in record
+    # Check the actual history delivered to the next request in both modes.
+    question = make_event()
+    question.get_message_type.return_value = MessageType.GROUP_MESSAGE
+    question.message_obj.sender = SimpleNamespace(nickname="Bob")
+    question.get_messages.return_value = [Plain("What was in the picture?")]
+    await group_chat.handle_message(question)
+    req = ProviderRequest()
+    await group_chat.on_req_llm(question, req)
+    (history,) = req.extra_user_content_parts
+    assert f"[Image: {expected_caption}]" in history.text
 
 
 @pytest.mark.asyncio

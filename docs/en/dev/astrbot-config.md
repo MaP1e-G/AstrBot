@@ -95,6 +95,8 @@ The default AstrBot configuration is as follows:
         "group_message_max_cnt": 1000,
         "image_caption": False,
         "image_caption_prompt": "",
+        "wait_for_image_caption": False,
+        "image_caption_wait_timeout": 5,
         "active_reply": {
             "enable": False,
             "method": "possibility_reply",
@@ -438,6 +440,16 @@ Whether to automatically describe group chat images and inject the descriptions 
 #### `provider_ltm_settings.image_caption_prompt`
 
 Prompt for captioning images in group chat history. Default is empty. If empty, the WebUI displays the current value of `provider_settings.image_caption_prompt` and the model uses it for captioning.
+
+#### `provider_ltm_settings.wait_for_image_caption`
+
+In the group chat context settings of a configuration profile, enable context injection and automatic image descriptions, select a group caption provider, then enable **Wait for earlier image descriptions**. This is off by default. A reply waits only for group captions already underway in the same session before the triggering message. Later images do not extend the wait. Private chats, the triggering message's own images and quoted images keep their existing behavior.
+
+#### `provider_ltm_settings.image_caption_wait_timeout`
+
+**Maximum wait (seconds)** accepts whole seconds from 0 to 60 and defaults to 5. All earlier images share one timeout. Set it to 0 to use available content immediately. For example, if someone posts a photo and then asks about it, a caption with two seconds left can make the current reply. One with eight seconds left will delay the reply by at most five seconds while waiting for history.
+
+A timeout leaves captioning running. Later requests skip the wait for those images and can still wait for new ones. Text from a mixed message is included immediately. A later request can receive the missing descriptions with the original sender and time, without repeating the text. Supplements expire five minutes after the first timeout and are subject to the message count limit and session cleanup. Other requests in the same session may queue during the wait.
 
 #### `provider_ltm_settings.active_reply`
 

@@ -95,6 +95,8 @@ AstrBot 默认配置如下：
         "group_message_max_cnt": 1000,
         "image_caption": False,
         "image_caption_prompt": "",
+        "wait_for_image_caption": False,
+        "image_caption_wait_timeout": 5,
         "active_reply": {
             "enable": False,
             "method": "possibility_reply",
@@ -438,6 +440,16 @@ Added in `v4.3.5`
 #### `provider_ltm_settings.image_caption_prompt`
 
 群聊图片转述模型使用的提示词。默认为空。留空时，WebUI 显示 `provider_settings.image_caption_prompt` 的当前值，模型使用该提示词描述群聊记录中的图片。
+
+#### `provider_ltm_settings.wait_for_image_caption`
+
+在配置文件的群聊上下文感知设置中，开启「群聊消息记录注入上下文」和「自动理解图片」，选择群聊图片转述模型，再开启「等待历史图片描述」。默认关闭。开启后，回复前只等待同一会话中在本条消息之前已开始的群聊图说。后来发来的图片不会延长等待。私聊、本条消息自身的读图和引用图片处理方式保持不变。
+
+#### `provider_ltm_settings.image_caption_wait_timeout`
+
+「最长等待时间（秒）」默认为 5，可设置为 0～60 的整数。所有待处理的历史图片共用这一段等待时间。设为 0 时直接使用已就绪的内容。比如群友先发一张图片，再问「这是什么」，若图说还需 2 秒就会等到结果，若还需 8 秒则最多等 5 秒。
+
+超时后图说继续生成。后续提问不会再次等待这批超时的图片，仍会按设置等待新图片。图文消息中的文字先进入本轮上下文，晚到的描述可在之后的请求中带上原发送人和时间补入，不会重发文字。补充记录从首次超时起最多保留 5 分钟，也受群消息数量上限和会话清理影响。等待期间同一会话的后续请求可能排队。
 
 #### `provider_ltm_settings.active_reply`
 
