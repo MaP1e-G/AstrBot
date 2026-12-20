@@ -10,6 +10,7 @@ from astrbot.api.message_components import Image, Json, Plain
 from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.core import logger
 from astrbot.core.agent_input import matches_provider_wake_prefix
+from astrbot.core.group_images import image_turn
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.session_waiter import (
@@ -183,12 +184,17 @@ class Main(star.Star):
                         reply = request
                     except Exception as e:
                         logger.error(f"LLM response failed: {e!s}")
+                        if image := image_turn(event):
+                            image.release()
                         reply = event.plain_result(messages_i18n["empty_mention"])
                     finally:
                         prepare_group_context = False
                         if pending_follow_up is not None:
                             self.context.get_event_queue().put_nowait(pending_follow_up)
                     yield reply
+                    # A handler can also bypass the agent stage altogether.
+                    if image := image_turn(event):
+                        image.release()
                 await completion
             except TimeoutError:
                 pass
@@ -287,7 +293,14 @@ class Main(star.Star):
                 # chat context that should be injected into future LLM requests.
                 if not event.get_extra("handlers_parsed_params", {}):
                     try:
-                        await self.group_chat_context.handle_message(event)
+                        if need_active and any(
+                            isinstance(c, Image) for c in message_components
+                        ):
+                            await self.group_chat_context.handle_message(
+                                event, proactive=True
+                            )
+                        else:
+                            await self.group_chat_context.handle_message(event)
                     except Exception as e:
                         logger.error(e)
 
@@ -335,7 +348,7 @@ class Main(star.Star):
                         image_urls=image_urls,
                         conversation=conv,
                     )
-                except BaseException as e:
+                except Exception as e:
                     logger.error(traceback.format_exc())
                     logger.error(f"主动回复失败: {e}")
 

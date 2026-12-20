@@ -231,6 +231,7 @@ DEFAULT_CONFIG = {
         "image_caption": False,
         "image_caption_provider_id": "",
         "image_caption_prompt": "",
+        "defer_image_caption": False,
         "wait_for_image_caption": False,
         "image_caption_wait_timeout": 5,
         "group_message_history_enable": False,
@@ -3345,6 +3346,9 @@ CONFIG_METADATA_2 = {
                     "image_caption_provider_id": {
                         "type": "string",
                     },
+                    "defer_image_caption": {
+                        "type": "bool",
+                    },
                     "wait_for_image_caption": {
                         "type": "bool",
                     },
@@ -4966,6 +4970,15 @@ CONFIG_METADATA_3 = {
                         "description": "群聊图片转述提示词",
                         "type": "text",
                         "hint": "仅用于自动描述群聊记录中的图片。默认跟随通用图片转述提示词，清空后恢复跟随。",
+                        "condition": {
+                            "provider_ltm_settings.group_icl_enable": True,
+                            "provider_ltm_settings.image_caption": True,
+                        },
+                    },
+                    "provider_ltm_settings.defer_image_caption": {
+                        "description": "减少重复图片描述",
+                        "type": "bool",
+                        "hint": "内置 AI 优先处理本轮图片。带图唤醒会单独排队，普通群图照常生成描述。未进入独立对话时，按需补做群聊图说。",
                         "condition": {
                             "provider_ltm_settings.group_icl_enable": True,
                             "provider_ltm_settings.image_caption": True,

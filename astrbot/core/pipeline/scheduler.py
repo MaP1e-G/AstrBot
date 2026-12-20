@@ -4,6 +4,7 @@ from typing import cast
 
 from astrbot.core import logger
 from astrbot.core.config.runtime import MessageConfig, current_message_config
+from astrbot.core.group_images import image_turn
 from astrbot.core.log import log_context
 from astrbot.core.message.components import UIInteraction
 from astrbot.core.platform import AstrMessageEvent
@@ -142,8 +143,18 @@ class PipelineScheduler:
                 if isinstance(event, WebChatMessageEvent | WecomAIBotMessageEvent):
                     await event.send(None)
 
+                # Keep the original sender, media and configuration scope until
+                # a skipped group image has been accounted for.
+                image = image_turn(event)
+                if image:
+                    image.release()
+                    if image.settle:
+                        await image.settle(event)
+                    image.close()
                 logger.debug("pipeline execution completed.")
         finally:
+            if image := image_turn(event):
+                image.close(aborted=True)
             # Child tasks may outlive this scope; do not let them reuse stale values.
             scope.active = False
             current_message_config.reset(token)

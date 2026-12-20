@@ -95,6 +95,7 @@ The default AstrBot configuration is as follows:
         "group_message_max_cnt": 1000,
         "image_caption": False,
         "image_caption_prompt": "",
+        "defer_image_caption": False,
         "wait_for_image_caption": False,
         "image_caption_wait_timeout": 5,
         "active_reply": {
@@ -440,6 +441,14 @@ Whether to automatically describe group chat images and inject the descriptions 
 #### `provider_ltm_settings.image_caption_prompt`
 
 Prompt for captioning images in group chat history. Default is empty. If empty, the WebUI displays the current value of `provider_settings.image_caption_prompt` and the model uses it for captioning.
+
+#### `provider_ltm_settings.defer_image_caption`
+
+**Reduce duplicate image descriptions** is off by default. Enable it per profile when using the built-in AI with group history injection, automatic image descriptions and a selected group caption provider. It skips the extra group caption when the main request handles the current picture. Ordinary group images, private chats, quoted pictures and fallback captions for text-only models keep their usual behavior.
+
+If Bob mentions the bot with a picture while Alice is waiting for a reply, Bob's question gets a separate turn. Further mentions from Bob while the picture is queued get their own turns. Once generation starts, steer mode allows Bob to add text without letting another member interrupt the picture turn. Queue mode continues to process each request separately.
+
+A follow-up waits up to 3 seconds for the same sender's earlier input to enter the queue. Retry if this step times out. Time spent in the queue waiting for the model is separate. A full queue skips the new request without extra caption calls. A proactive reply that never gets its own turn may still get a group description before the original event ends. Actual image access depends on permissions, model support and file availability.
 
 #### `provider_ltm_settings.wait_for_image_caption`
 

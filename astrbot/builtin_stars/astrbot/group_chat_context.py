@@ -6,6 +6,7 @@ import time
 import uuid
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
+from functools import partial
 
 from astrbot import logger
 from astrbot.api import star
@@ -27,6 +28,8 @@ from astrbot.api.platform import MessageType
 from astrbot.api.provider import Provider, ProviderRequest
 from astrbot.core.agent.message import TextPart
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
+from astrbot.core.config.runtime import current_message_config
+from astrbot.core.group_images import GroupImageOrder, GroupImageTurn, image_turn
 
 """
 Group chat context awareness.
@@ -53,6 +56,7 @@ class _GroupRecord:
     parts: list[str] = field(default_factory=list)
     caption_done: asyncio.Future[None] | None = None
     late_until: float | None = None
+    deferred: bool = False
 
     def take_text(self) -> str:
         """Consume rendered parts once, leaving room for captions arriving later."""
@@ -73,6 +77,7 @@ class GroupChatContext:
         self.acm = acm
         self.context = context
         self.raw_records: dict[str, deque[_GroupRecord]] = defaultdict(deque)
+        self._image_orders: dict[str, GroupImageOrder] = defaultdict(GroupImageOrder)
 
     def cfg(self, event: AstrMessageEvent):
         cfg = self.context.get_config(umo=event.unified_msg_origin)
@@ -101,6 +106,11 @@ class GroupChatContext:
         except (TypeError, ValueError, OverflowError):
             timeout = 5
         return {
+            "defer_image_caption": image_caption
+            and group_context_cfg.get("group_icl_enable") is True
+            and group_context_cfg.get("defer_image_caption") is True
+            and cfg["provider_settings"].get("enable", True)
+            and cfg.get("agent", {}).get("runtime", "astrbot") in ("astrbot", "local"),
             "group_message_max_cnt": _positive_int(
                 group_context_cfg.get(
                     "group_message_max_cnt",
@@ -178,6 +188,8 @@ class GroupChatContext:
             Number of discarded observations.
         """
         records = self.raw_records.pop(umo, None)
+        if order := self._image_orders.pop(umo, None):
+            order.clear()
         for record in records or ():
             if isinstance(record, _GroupRecord):
                 record.finish()
@@ -189,16 +201,24 @@ class GroupChatContext:
         Args:
             platform_id: Exact platform instance ID being cleaned up.
         """
-        for umo in list(self.raw_records):
+        for umo in self.raw_records.keys() | self._image_orders.keys():
             if umo.partition(":")[0] == platform_id:
                 self.clear_session(umo)
 
     def clear_all(self) -> None:
         """Release waiting readers when the builtin plugin unloads."""
-        for umo in list(self.raw_records):
+        for umo in self.raw_records.keys() | self._image_orders.keys():
             self.clear_session(umo)
 
-    async def handle_message(self, event: AstrMessageEvent) -> None:
+    async def handle_message(
+        self, event: AstrMessageEvent, *, proactive: bool = False
+    ) -> None:
+        """Record group history and defer eligible pictures to their own request.
+
+        Args:
+            event: Incoming group message before main request preparation.
+            proactive: Whether this message was selected for an active reply.
+        """
         if event.get_message_type() != MessageType.GROUP_MESSAGE:
             return
 
@@ -206,7 +226,23 @@ class GroupChatContext:
         cfg = self.cfg(event)
         records = self.raw_records[umo]
         record = _GroupRecord()
-        early = cfg["wait_for_image_caption"]
+        if cfg["defer_image_caption"]:
+            direct = event.is_at_or_wake_command and any(
+                isinstance(c, Image) for c in event.get_messages()
+            )
+            sender = event.get_sender_id()
+            if not sender.strip():
+                sender = ""
+            order = self._image_orders[umo]
+            if (
+                direct
+                or proactive
+                or (event.is_at_or_wake_command and sender in order.latest)
+            ):
+                image = GroupImageTurn(order, sender, direct=direct)
+                event._group_image_turn = image
+                record.deferred = True
+        early = cfg["wait_for_image_caption"] or record.deferred
         if early:
             # Reserve the observation before the first image I/O. Other events
             # can now see it even if their own captions finish sooner.
@@ -245,6 +281,8 @@ class GroupChatContext:
         for record in records:
             if record.id == record_id:
                 break
+            if record.deferred:
+                continue
             # Once a turn has used the placeholder, later turns may pick up
             # the description but must not spend another budget waiting for it.
             if record.caption_done is not None and record.late_until is None:
@@ -278,7 +316,11 @@ class GroupChatContext:
         while records:
             record = records.popleft()
             if record.id == record_id:
+                record.deferred = False
                 break
+            if record.deferred:
+                late.append(record)
+                continue
             if record.late_until is not None and record.late_until <= now:
                 record.finish()
                 continue
@@ -366,7 +408,71 @@ class GroupChatContext:
         if record is None:
             record = _GroupRecord()
         record.parts = parts
-        waitable = images and cfg.get("wait_for_image_caption")
+        if record.deferred:
+            image = image_turn(event)
+            assert image is not None
+            records = self.raw_records[event.unified_msg_origin]
+
+            def discard() -> None:
+                if record.deferred and record in records:
+                    records.remove(record)
+
+            image.discard = discard
+            image.settle = partial(self._settle_image, record, cfg, sender, images)
+            return "".join(parts)
+        await self._describe_images(record, cfg, sender, images)
+        return "".join(parts)
+
+    async def _settle_image(
+        self,
+        record: _GroupRecord,
+        cfg: dict,
+        sender: str,
+        images: list[tuple[int, str | None]],
+        event: AstrMessageEvent,
+    ) -> None:
+        # The native session owns an accepted turn even if admission or a
+        # later hook stops it before history injection. Do not retry through
+        # a different provider after that handoff.
+        image = image_turn(event)
+        assert image is not None
+        if (
+            not record.deferred
+            or image.order.closed
+            or event.get_extra("agent_stop_requested")
+        ):
+            return
+        if record not in self.raw_records.get(event.unified_msg_origin, ()):
+            return
+        if event.get_extra("_follow_up_captured"):
+            # Steering already delivered the text. Only supplement its images.
+            record.parts.clear()
+        record.deferred = False
+        if image.rejected or image.enqueued or not images:
+            return
+        try:
+            await self._describe_images(record, cfg, sender, images, event)
+            if event.get_extra("agent_stop_requested"):
+                record.parts.clear()
+        except BaseException:
+            records = self.raw_records.get(event.unified_msg_origin)
+            if records and record in records:
+                records.remove(record)
+            raise
+        finally:
+            record.finish()
+
+    async def _describe_images(
+        self,
+        record: _GroupRecord,
+        cfg: dict,
+        sender: str,
+        images: list[tuple[int, str | None]],
+        event: AstrMessageEvent | None = None,
+    ) -> None:
+        parts = record.parts
+        supplement = not parts
+        waitable = images and (cfg.get("wait_for_image_caption") or event is not None)
         if waitable:
             record.caption_done = asyncio.get_running_loop().create_future()
         for index, url in images:
@@ -374,6 +480,32 @@ class GroupChatContext:
                 # Evicted or cleared while the previous image was being described.
                 break
             try:
+                if event is not None:
+                    umo = event.unified_msg_origin
+                    scope = current_message_config.get()
+                    if (
+                        scope is None
+                        or not scope.active
+                        or scope.umo != umo
+                        or event.get_extra("agent_stop_requested")
+                        or record not in self.raw_records.get(umo, ())
+                        or scope.context.astrbot_config_id
+                        != self.acm.get_conf_info(umo)["id"]
+                    ):
+                        break
+                    live = self.acm.get_live_conf(umo)
+                    settings = live["provider_ltm_settings"]
+                    if (
+                        settings.get("group_icl_enable") is not True
+                        or settings.get("image_caption") is not True
+                        or settings.get("defer_image_caption") is not True
+                        or settings.get("image_caption_provider_id")
+                        != cfg["image_caption_provider_id"]
+                        or not live["provider_settings"].get("enable", True)
+                        or live.get("agent", {}).get("runtime", "astrbot")
+                        not in ("astrbot", "local")
+                    ):
+                        break
                 if not url:
                     raise ValueError("Empty image URL")
                 caption = await self.get_image_caption(
@@ -386,13 +518,12 @@ class GroupChatContext:
                 continue
             if waitable and (not caption or not caption.strip()):
                 continue
-            if record.late_until is None:
+            if record.late_until is None and not supplement:
                 parts[index] = f" [Image: {caption}]"
             else:
                 if not parts:
                     parts.append(sender + "[Additional image description]")
                 parts.append(f" [Image: {caption}]")
-        return "".join(parts)
 
 
 _MAX_REPLY_TEXT_LENGTH = 200

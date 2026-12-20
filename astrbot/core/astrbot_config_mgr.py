@@ -193,14 +193,27 @@ class AstrBotConfigManager:
         ):
             return scope.config
 
-        self._get_abconf_data()
-        binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
-        conf_id = self._load_conf_mapping(umo, binding=binding)["id"]
-        conf = self.confs.get(conf_id) or self.confs["default"]
-        overrides = binding.get("overrides", {})
+        return self.get_live_conf(umo)
+
+    def get_live_conf(self, umo: str) -> AstrBotConfig:
+        """Read the current routing and overrides, even during an older event.
+
+        Args:
+            umo: Final unified message origin of the original event.
+
+        Returns:
+            The live profile with explicit session overrides applied.
+        """
+        conf, overrides = self._resolve_profile(umo)
         if overrides:
             return AstrBotConfigSnapshot(conf, overrides)
         return conf
+
+    def _resolve_profile(self, umo: str) -> tuple[AstrBotConfig, dict]:
+        binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
+        conf_id = self._load_conf_mapping(umo, binding=binding)["id"]
+        conf = self.confs.get(conf_id) or self.confs["default"]
+        return conf, binding.get("overrides", {})
 
     def _create_message_config(
         self, umo: str
@@ -213,11 +226,7 @@ class AstrBotConfigManager:
         Returns:
             A fresh runtime configuration and its explicit override paths.
         """
-        self._get_abconf_data()
-        binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
-        conf_id = self._load_conf_mapping(umo, binding=binding)["id"]
-        conf = self.confs.get(conf_id) or self.confs["default"]
-        overrides = binding.get("overrides", {})
+        conf, overrides = self._resolve_profile(umo)
         return AstrBotConfigSnapshot(conf, overrides), frozenset(overrides)
 
     @property

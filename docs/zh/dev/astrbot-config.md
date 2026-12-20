@@ -95,6 +95,7 @@ AstrBot 默认配置如下：
         "group_message_max_cnt": 1000,
         "image_caption": False,
         "image_caption_prompt": "",
+        "defer_image_caption": False,
         "wait_for_image_caption": False,
         "image_caption_wait_timeout": 5,
         "active_reply": {
@@ -440,6 +441,14 @@ Added in `v4.3.5`
 #### `provider_ltm_settings.image_caption_prompt`
 
 群聊图片转述模型使用的提示词。默认为空。留空时，WebUI 显示 `provider_settings.image_caption_prompt` 的当前值，模型使用该提示词描述群聊记录中的图片。
+
+#### `provider_ltm_settings.defer_image_caption`
+
+「减少重复图片描述」默认关闭。使用内置 AI 并开启群聊上下文注入、自动理解图片、选定群聊图片转述模型后，可按配置文件开启。主聊已经接手的本轮图片会跳过额外的群聊图说。普通群图仍照常生成描述。这个选项不改变私聊、引用图片或非视觉主模型的替代图说。
+
+例如，Bot 正在回答甲，乙带图 @Bot 提问。乙的提问会单独排队。乙在排队期间再次 @Bot 补充文字时，按独立轮次处理。图片轮开始生成后，插话模式允许乙补充文字，其他成员不会打断该图片轮。排队模式继续逐条处理。
+
+同一发送人的后续提问最多等 3 秒让前一条消息完成入队，超时后请重新提问。此时限不包括排队等候模型的时间。队列已满时跳过新请求，不额外调用图说模型。主动回复没有独立成轮时，可能在原消息处理结束前补做描述。图片能否实际读取仍取决于权限、模型和文件可用性。
 
 #### `provider_ltm_settings.wait_for_image_caption`
 

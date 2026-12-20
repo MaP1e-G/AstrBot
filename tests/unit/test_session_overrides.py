@@ -240,6 +240,7 @@ async def test_pipeline_snapshot_stays_stable_until_next_message(
         assert snapshot["provider_settings"]["enable"] is False
         await overrides.update_overrides(UMO, {"provider_settings.enable": True})
         assert acm.get_conf(UMO) is snapshot
+        assert acm.get_live_conf(UMO)["provider_settings"]["enable"] is True
         assert snapshot["provider_settings"]["enable"] is False
         # A new nested message for the same UMO gets fresh values; its parent
         # retains the original snapshot when the nested execution returns.

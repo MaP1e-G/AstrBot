@@ -1273,6 +1273,10 @@
           "description": "Group Chat Image Caption Prompt",
           "hint": "Only affects image captions in group chat history. This field follows the default image caption prompt until edited. Clear it to use the default again."
         },
+        "defer_image_caption": {
+          "description": "Reduce duplicate image descriptions",
+          "hint": "Let the built-in AI handle images in the current request first. Direct image questions get their own turn. Ordinary group images are still described. If no independent turn handles the picture, a description may be added later."
+        },
         "wait_for_image_caption": {
           "description": "Wait for earlier image descriptions",
           "hint": "Before replying in a group, wait for captions already in progress before the triggering message. Later images do not extend the wait."

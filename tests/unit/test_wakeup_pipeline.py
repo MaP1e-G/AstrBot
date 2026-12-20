@@ -234,6 +234,7 @@ async def runtime(monkeypatch):
             await asyncio.gather(*list(bus._pending_tasks), return_exceptions=True)
 
     control.native = native
+    control.provider = provider
     control.context, control.conversation = context, conversation
     control.bus, control.scheduler, control.drain = bus, scheduler, drain
     control.agent_stage = next(
@@ -459,6 +460,107 @@ async def test_wakeup_queues_while_a_user_message_steers(runtime, follow_up):
     history = json.loads(runtime.conversation.history)
     assert history[-2]["content"] == [{"type": "text", "text": "Next input"}]
     assert history[-1]["content"] == [{"type": "text", "text": "Reply 2"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other_members", [False, True])
+async def test_image_and_following_text_queue_without_steering_old_turn(
+    runtime, tmp_path, monkeypatch, other_members
+):
+    """Delay typing before admission and check actual order and image delivery."""
+    from PIL import Image as PILImage
+
+    from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
+    from astrbot.core.message.components import Image, Plain
+
+    runtime.provider.provider_config["modalities"].append("image")
+    config = runtime.context.get_config()
+    config["provider_ltm_settings"].update(
+        group_icl_enable=True, image_caption=True, image_caption_provider_id="vision",
+        defer_image_caption=True,
+    )
+    group = GroupChatContext(runtime.context.astrbot_config_mgr, runtime.context)
+    group.get_image_caption = AsyncMock(return_value="redundant")
+    owner = runtime.agent_stage
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delay():
+        started.set()
+        await release.wait()
+
+    def incoming(text, sender="alice"):
+        msg = AstrBotMessage()
+        msg.type = MessageType.GROUP_MESSAGE
+        msg.self_id = "bot"
+        msg.sender = MessageMember(user_id=sender, nickname=sender.title())
+        msg.message = [Plain(text)]
+        event = AstrMessageEvent(text, msg, PlatformMetadata("test", "", "target"), "room")
+        event.is_at_or_wake_command = True
+        return event
+
+    async def stage(event):
+        await group.handle_message(event)
+        async for _ in owner.process(event, ""):
+            pass
+
+    original = native_builder.build_main_agent
+    async def build(**kwargs):
+        result = await original(**kwargs)
+        await group.on_req_llm(kwargs["event"], result.provider_request)
+        return result
+
+    monkeypatch.setattr(native_builder, "build_main_agent", build)
+    runtime.scheduler.stages = [SimpleNamespace(process=stage)]
+    runtime.gate.clear()
+    author = "bob" if other_members else "alice"
+    pic = incoming("photo", author)
+    path = tmp_path / "picture.png"
+    PILImage.new("RGB", (2, 2)).save(path)
+    pic.message_obj.message.append(Image.fromFileSystem(path))
+    pic.send_typing = delay
+    events = [incoming("old"), pic, incoming("bottom right", author)]
+    tasks = []
+    try:
+        for event, ready in zip(events, [runtime.started, started, None], strict=True):
+            tasks.append(asyncio.create_task(runtime.scheduler.execute(event)))
+            if ready:
+                await asyncio.wait_for(ready.wait(), 2)
+        await asyncio.sleep(0)
+        assert not runtime.cleaned.is_set()
+        release.set()
+        turn = runtime.native.active_turn(pic.unified_msg_origin)
+        for _ in range(1000):
+            if turn.session.pending_turn_count == 2:
+                break
+            await asyncio.sleep(0)
+        assert turn.session.pending_turn_count == 2
+        if other_members:
+            # Finish Alice's generation and pause Bob's picture turn. Charlie
+            # must wait behind Bob's already queued follow-up, not interrupt him.
+            runtime.started.clear()
+            runtime.gate.set()
+            runtime.gate.clear()
+            await asyncio.wait_for(runtime.started.wait(), 2)
+            assert turn.session.active_turn.input.event is pic
+            events.append(incoming("weather", "charlie"))
+            tasks.append(asyncio.create_task(runtime.scheduler.execute(events[-1])))
+            for _ in range(1000):
+                if turn.session.pending_turn_count == 2:
+                    break
+                await asyncio.sleep(0)
+            assert turn.session.pending_turn_count == 2
+            assert turn.session.active_turn.input.event is pic
+        runtime.gate.set()
+        await asyncio.wait_for(asyncio.gather(*tasks), 4)
+        assert runtime.events == events
+        assert len(runtime.requests) == len(events)
+        parts = runtime.requests[1][-1]["content"]
+        assert any(part["type"] == "image_url" for part in parts), parts
+        group.get_image_caption.assert_not_awaited()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @pytest.mark.asyncio
